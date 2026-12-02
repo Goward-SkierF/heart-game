@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Heart Keeper — Береги себя</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background: #14141f;
+      color: #f4f4f8;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    .hud {
+      display: flex;
+      gap: 24px;
+      margin-bottom: 12px;
+      font-size: 18px;
+      font-weight: 600;
+      background: #1f1f30;
+      padding: 10px 24px;
+      border-radius: 14px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    }
+    .hud span { color: #ff5e7e; }
+    #game-container {
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.55);
+      border: 2px solid #2b2b42;
+    }
+    canvas {
+      display: block;
+      background: radial-gradient(circle at center, #1e1e2e 0%, #13131d 100%);
+    }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(16, 16, 26, 0.86);
+      backdrop-filter: blur(4px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+    }
+    .overlay.hidden { display: none; }
+    h1 { font-size: 32px; margin-bottom: 12px; color: #ff6b8b; }
+    p { font-size: 15px; color: #c5c5d8; max-width: 360px; line-height: 1.5; margin-bottom: 22px; }
+    button {
+      background: linear-gradient(135deg, #ff5e7e, #ff3b65);
+      color: #fff;
+      border: none;
+      padding: 12px 28px;
+      font-size: 16px;
+      font-weight: 700;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+      box-shadow: 0 6px 20px rgba(255, 59, 101, 0.4);
+    }
+    button:hover { transform: translateY(-2px); }
+    button:active { transform: translateY(0); }
+    .controls-hint {
+      margin-top: 12px;
+      font-size: 13px;
+      color: #7c7c9a;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="hud">
+    <div>❤️ Счёт: <span id="score">0</span></div>
+    <div>🏆 Рекорд: <span id="best">0</span></div>
+  </div>
+
+  <div id="game-container">
+    <canvas id="gameCanvas" width="480" height="580"></canvas>
+
+    <div id="start-screen" class="overlay">
+      <h1>❤️ Береги ресурс</h1>
+      <p>
+        Лови <b>сердечки</b>, чтобы восстанавливать силы.<br>
+        Уворачивайся от <b>🔥 дедлайнов</b> и <b>🌡️ градусников</b> с температурой!
+      </p>
+      <button id="start-btn">Начать игру</button>
+    </div>
+
+    <div id="game-over-screen" class="overlay hidden">
+      <h1 id="fail-title">Выгорание!</h1>
+      <p id="fail-reason">Дедлайн оказался быстрее.</p>
+      <p>Итоговый счёт: <b id="final-score" style="color:#ff5e7e; font-size: 20px;">0</b></p>
+      <button id="restart-btn">Попробовать снова</button>
+    </div>
+  </div>
+
+  <div class="controls-hint">Управление: ← → / A D или мышью / касанием</div>
+
+<script>
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const scoreEl = document.getElementById("score");
+  const bestEl = document.getElementById("best");
+  const finalScoreEl = document.getElementById("final-score");
+  const failTitleEl = document.getElementById("fail-title");
+  const failReasonEl = document.getElementById("fail-reason");
+
+  const startScreen = document.getElementById("start-screen");
+  const gameOverScreen = document.getElementById("game-over-screen");
+  const startBtn = document.getElementById("start-btn");
+  const restartBtn = document.getElementById("restart-btn");
+
+  let bestScore = Number(localStorage.getItem("heartKeeperBest") || 0);
+  bestEl.textContent = bestScore;
+
+  let gameRunning = false;
+  let score = 0;
+  let items = [];
+  let particles = [];
+  let spawnTimer = 0;
+  let difficulty = 1;
+  let animationId;
+
+  const player = {
+    x: canvas.width / 2,
+    y: canvas.height - 52,
+    width: 68,
+    height: 18,
+    speed: 7,
+    dx: 0
+  };
+
+  const keys = { left: false, right: false };
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") keys.left = true;
+    if (e.key === "ArrowRight" || e.key === "d" || e.key === "D" || e.key === "в" || e.key === "В") keys.right = true;
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A" || e.key === "ф" || e.key === "Ф") keys.left = false;
+    if (e.key === "ArrowRight" || e.key === "d" || e.key === "D" || e.key === "в" || e.key === "В") keys.right = false;
+  });
+
+  function movePlayerToPointer(clientX) {
+    if (!gameRunning) return;
+    const rect = canvas.getBoundingClientRect();
+    const relX = clientX - rect.left;
+    player.x = Math.max(player.width / 2, Math.min(canvas.width - player.width / 2, relX));
+  }
+
+  canvas.addEventListener("mousemove", (e) => movePlayerToPointer(e.clientX));
+  canvas.addEventListener("touchmove", (e) => {
+    e.preventDefault();
+    movePlayerToPointer(e.touches[0].clientX);
+  }, { passive: false });
+
+  function spawnItem() {
+    const rand = Math.random();
+    let type = "heart";
+    if (rand > 0.48 && rand <= 0.76) type = "deadline";
+    else if (rand > 0.76) type = "thermometer";
+
+    const margin = 36;
+    const x = margin + Math.random() * (canvas.width - margin * 2);
+    const baseSpeed = 2.6 + Math.random() * 1.6 + difficulty * 0.35;
+
+    items.push({
+      x,
+      y: -30,
+      radius: type === "deadline" ? 22 : 18,
+      speed: baseSpeed,
+      type,
+      wobble: Math.random() * Math.PI * 2
+    });
+  }
+
+  function createParticles(x, y, color) {
+    for (let i = 0; i < 12; i++) {
+      const angle = (Math.PI * 2 * i) / 12;
+      const speed = 1.5 + Math.random() * 2.5;
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        alpha: 1,
+        color
+      });
+    }
+  }
+
+  function drawPlayer() {
+    ctx.save();
+    ctx.fillStyle = "#ff5e7e";
+    ctx.shadowColor = "rgba(255, 94, 126, 0.5)";
+    ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.roundRect(
+      player.x - player.width / 2,
+      player.y - player.height / 2,
+      player.width,
+      player.height,
+      9
+    );
+    ctx.fill();
+
+    // Маленький индикатор внутри платформы
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.roundRect(player.x - 16, player.y - 3, 32, 6, 3);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawItem(item) {
+    ctx.save();
+    ctx.translate(item.x, item.y);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    if (item.type === "heart") {
+      ctx.font = "30px sans-serif";
+      ctx.fillText("❤️", 0, 0);
+    } else if (item.type === "deadline") {
+      // Красная плашка дедлайна
+      ctx.fillStyle = "#e63946";
+      ctx.shadowColor = "rgba(230, 57, 70, 0.45)";
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.roundRect(-42, -14, 84, 28, 8);
+      ctx.fill();
+
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 11px sans-serif";
+      ctx.fillText("🔥 ДЕДЛАЙН", 0, 1);
+    } else if (item.type === "thermometer") {
+      // Градусник 39.2
+      ctx.fillStyle = "#ff9f1c";
+      ctx.shadowColor = "rgba(255, 159, 28, 0.45)";
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.roundRect(-34, -14, 68, 28, 8);
+      ctx.fill();
+
+      ctx.fillStyle = "#14141f";
+      ctx.font = "bold 12px sans-serif";
+      ctx.fillText("🌡️ 39.2°", 0, 1);
+    }
+
+    ctx.restore();
+  }
+
+  function checkCollision(item) {
+    const halfW = player.width / 2;
+    const halfH = player.height / 2;
+    const hitW = item.type === "deadline" ? 40 : item.type === "thermometer" ? 32 : 16;
+    const hitH = 14;
+
+    return (
+      Math.abs(item.x - player.x) < halfW + hitW &&
+      Math.abs(item.y - player.y) < halfH + hitH
+    );
+  }
+
+  function endGame(reasonType) {
+    gameRunning = false;
+    cancelAnimationFrame(animationId);
+
+    if (score > bestScore) {
+      bestScore = score;
+      localStorage.setItem("heartKeeperBest", bestScore);
+      bestEl.textContent = bestScore;
+    }
+
+    finalScoreEl.textContent = score;
+
+    if (reasonType === "deadline") {
+      failTitleEl.textContent = "🔥 Срочный дедлайн!";
+      failReasonEl.textContent = "Задача «нужно было ещё вчера» настигла вас.";
+    } else {
+      failTitleEl.textContent = "🌡️ Температура 39.2°!";
+      failReasonEl.textContent = "Пора на больничный с тёплым чаем и пледом.";
+    }
+
+    gameOverScreen.classList.remove("hidden");
+  }
+
+  function update() {
+    if (!gameRunning) return;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Движение игрока с клавиатуры
+    if (keys.left) player.x -= player.speed;
+    if (keys.right) player.x += player.speed;
+    player.x = Math.max(player.width / 2, Math.min(canvas.width - player.width / 2, player.x));
+
+    // Спавн объектов
+    spawnTimer++;
+    const spawnInterval = Math.max(22, Math.floor(48 - difficulty * 2.5));
+    if (spawnTimer >= spawnInterval) {
+      spawnItem();
+      spawnTimer = 0;
+    }
+
+    // Обновление и отрисовка предметов
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i];
+      item.y += item.speed;
+      item.wobble += 0.05;
+      if (item.type === "heart") {
+        item.x += Math.sin(item.wobble) * 0.7;
+      }
+
+      drawItem(item);
+
+      if (checkCollision(item)) {
+        if (item.type === "heart") {
+          score += 10;
+          scoreEl.textContent = score;
+          difficulty = 1 + score / 100;
+          createParticles(item.x, item.y, "#ff5e7e");
+          items.splice(i, 1);
+          continue;
+        } else {
+          endGame(item.type);
+          return;
+        }
+      }
+
+  if (item.y > canvas.height + 30) {
+items.splice(i, 1);
+}
+}
+// Частицы при сборе сердечек
+for (let i = particles.length - 1; i >= 0; i--) {
+const p = particles[i];
+p.x += p.vx;
+p.y += p.vy;
+p.alpha -= 0.03;
+if (p.alpha <= 0) {
+particles.splice(i, 1);
+continue;
+}
+ctx.save();
+ctx.globalAlpha = p.alpha;
+ctx.fillStyle = p.color;
+ctx.beginPath();
+ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+ctx.fill();
+ctx.restore();
+}
+drawPlayer();
+animationId = requestAnimationFrame(update);
+}
+function startGame() {
+score = 0;
+difficulty = 1;
+items = [];
+particles = [];
+spawnTimer = 0;
+player.x = canvas.width / 2;
+scoreEl.textContent = "0";
+startScreen.classList.add("hidden");
+gameOverScreen.classList.add("hidden");
+gameRunning = true;
+update();
+}
+startBtn.addEventListener("click", startGame);
+restartBtn.addEventListener("click", startGame);
